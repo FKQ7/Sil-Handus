@@ -1,0 +1,994 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}SIL - Jubail Carbon Capture Dashboard{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<style>
+    /* Custom scrollbar for the dark theme */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #1e293b; }
+    ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+    /* Pulse animation for ACTIVATE status */
+    @keyframes pulse-green {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(0, 200, 83, 0.4); }
+        50% { box-shadow: 0 0 0 12px rgba(0, 200, 83, 0); }
+    }
+    .pulse-green { animation: pulse-green 2s ease-in-out infinite; }
+
+    /* Glow for AI badge */
+    @keyframes glow-ai {
+        0%, 100% { box-shadow: 0 0 4px rgba(139, 92, 246, 0.3); }
+        50% { box-shadow: 0 0 12px rgba(139, 92, 246, 0.6); }
+    }
+    .glow-ai { animation: glow-ai 3s ease-in-out infinite; }
+
+    /* Range slider styling */
+    input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 6px;
+        border-radius: 3px;
+        background: #334155;
+        outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #00C853;
+        cursor: pointer;
+        border: 2px solid #0f172a;
+    }
+    input[type="range"]::-moz-range-thumb {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #00C853;
+        cursor: pointer;
+        border: 2px solid #0f172a;
+    }
+
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="flex min-h-screen">
+
+    <!-- ========== SIDEBAR ========== -->
+    <aside class="w-72 bg-gray-900 border-r border-gray-800 flex-shrink-0 flex flex-col">
+        <!-- Branding -->
+        <div class="p-6 border-b border-gray-800">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center">
+                    <svg class="w-6 h-6 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M13 10V3L4 14h7v7l9-11h-7z"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold text-white tracking-wide">SIL</h1>
+                    <p class="text-xs text-gray-500 uppercase tracking-widest">Jubail CCS</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Settings Form -->
+        <form method="GET" action="/" class="flex-1 p-6 space-y-6 overflow-y-auto">
+            <h2 class="text-xs font-semibold text-gray-400 uppercase tracking-widest">Factory Settings</h2>
+
+            <!-- CO2 Threshold -->
+            <div>
+                <label class="flex items-center justify-between text-sm text-gray-300 mb-2">
+                    <span>CO2 Threshold (%)</span>
+                    <span id="co2ThresholdValue" class="text-green-400 font-mono font-bold">{{ co2_threshold }}</span>
+                </label>
+                <input type="range" name="co2_threshold"
+                       min="8" max="14" step="0.5"
+                       value="{{ co2_threshold }}"
+                       oninput="document.getElementById('co2ThresholdValue').textContent = this.value">
+                <div class="flex justify-between text-xs text-gray-600 mt-1">
+                    <span>8%</span><span>14%</span>
+                </div>
+            </div>
+
+            <!-- Energy Price Threshold -->
+            <div>
+                <label class="flex items-center justify-between text-sm text-gray-300 mb-2">
+                    <span>Price Threshold (SAR/kWh)</span>
+                    <span id="priceThresholdValue" class="text-green-400 font-mono font-bold">{{ price_threshold }}</span>
+                </label>
+                <input type="range" name="price_threshold"
+                       min="0.04" max="0.32" step="0.01"
+                       value="{{ price_threshold }}"
+                       oninput="document.getElementById('priceThresholdValue').textContent = parseFloat(this.value).toFixed(2)">
+                <div class="flex justify-between text-xs text-gray-600 mt-1">
+                    <span>0.04</span><span>0.32</span>
+                </div>
+            </div>
+
+            <!-- Top N Windows -->
+            <div>
+                <label class="block text-sm text-gray-300 mb-2">Top Capture Windows</label>
+                <select name="top_n"
+                        class="w-full bg-gray-800 border border-gray-700 text-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-green-500">
+                    {% for n in top_n_choices %}
+                    <option value="{{ n }}" {% if n == top_n %}selected{% endif %}>
+                        {{ n }} window{{ n|pluralize }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Hidden seed field -->
+            <input type="hidden" name="seed" value="{{ seed }}" id="seedField">
+
+            <!-- Buttons -->
+            <div class="space-y-3 pt-2">
+                <button type="submit"
+                        class="w-full bg-green-600 hover:bg-green-500 text-white font-semibold py-2.5 px-4 rounded-lg transition-colors text-sm">
+                    Apply Settings
+                </button>
+                <button type="button"
+                        onclick="document.getElementById('seedField').value = Math.floor(Math.random()*10000); this.closest('form').submit();"
+                        class="w-full bg-gray-800 hover:bg-gray-700 text-gray-300 font-semibold py-2.5 px-4 rounded-lg border border-gray-700 transition-colors text-sm">
+                    Regenerate Data
+                </button>
+            </div>
+
+            <!-- Sidebar Navigation -->
+            <div class="pt-4 border-t border-gray-800 space-y-2">
+                <h2 class="text-xs font-semibold text-gray-400 uppercase tracking-widest mb-3">Navigation</h2>
+                <a href="{% url 'core:algorithm' %}"
+                   class="flex items-center gap-2 text-sm text-gray-400 hover:text-green-400 transition-colors py-1.5">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
+                    </svg>
+                    Algorithm Spec
+                </a>
+                <a href="{% url 'core:download_report' %}?seed={{ seed }}"
+                   class="flex items-center gap-2 text-sm text-gray-400 hover:text-green-400 transition-colors py-1.5">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                    </svg>
+                    Download PDF Report
+                </a>
+                <a href="{% url 'core:download_csv' %}?seed={{ seed }}"
+                   class="flex items-center gap-2 text-sm text-gray-400 hover:text-green-400 transition-colors py-1.5">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                    </svg>
+                    Download Sample CSV
+                </a>
+                <a href="{% url 'core:upload_data' %}"
+                   class="flex items-center gap-2 text-sm text-gray-400 hover:text-green-400 transition-colors py-1.5">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                    </svg>
+                    Upload & Analyze Data
+                </a>
+            </div>
+        </form>
+
+        <!-- Footer -->
+        <div class="p-4 border-t border-gray-800">
+            <p class="text-xs text-gray-600 text-center">SIL &middot; Jubail Industrial City, KSA</p>
+        </div>
+    </aside>
+
+    <!-- ========== MAIN CONTENT ========== -->
+    <main class="flex-1 overflow-y-auto">
+
+        <!-- Header with AI Badge -->
+        <header class="px-8 py-5 border-b border-gray-800 bg-gray-900/50 backdrop-blur-sm sticky top-0 z-10">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-4">
+                    <div>
+                        <h2 class="text-xl font-bold text-white">Carbon Capture Dashboard</h2>
+                        <p class="text-sm text-gray-500 mt-0.5">Jubail NGCC Power Station &middot; 2,000 MW &middot; Real-time CCS Monitoring</p>
+                    </div>
+                    <!-- AI Badge -->
+                    <span class="glow-ai inline-flex items-center gap-1.5 bg-violet-500/15 border border-violet-500/30 text-violet-300 text-xs font-semibold px-3 py-1.5 rounded-full">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/>
+                        </svg>
+                        AI-Powered Optimization
+                    </span>
+                </div>
+                <div class="flex items-center gap-4">
+                    <!-- PDF Report Button -->
+                    <a href="{% url 'core:download_report' %}?seed={{ seed }}"
+                       class="inline-flex items-center gap-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300 text-sm font-medium px-4 py-2 rounded-lg transition-colors">
+                        <svg class="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                        </svg>
+                        Download Monthly PDF Report
+                    </a>
+                    <div class="flex items-center gap-2 text-sm text-gray-400">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                  d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        </svg>
+                        <span>Current Time: <span class="text-white font-mono">{{ status.time }}</span></span>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <div class="p-8 space-y-8">
+
+            <!-- ===== FLEXIBLE CCS STATUS BANNER ===== -->
+            <div class="bg-gradient-to-r from-green-900/30 to-emerald-900/20 border border-green-500/30 rounded-xl p-6">
+                <div class="flex items-start gap-5">
+                    <div class="w-12 h-12 rounded-xl bg-green-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
+                        <svg class="w-6 h-6 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                  d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+                        </svg>
+                    </div>
+                    <div class="flex-1">
+                        <div class="flex items-center gap-3 mb-2">
+                            <h3 class="text-lg font-bold text-white">Flexible CCS System: Active</h3>
+                            <span class="inline-flex items-center gap-1 bg-green-500/15 border border-green-500/40 text-green-400 text-xs font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+                                <span class="w-1.5 h-1.5 bg-green-400 rounded-full"></span>
+                                Online
+                            </span>
+                        </div>
+                        <p class="text-sm text-gray-400 leading-relaxed max-w-3xl">
+                            Operating at the Jubail Industrial City 2,000 MW NGCC power station, the system optimizes post-combustion
+                            amine-based carbon capture using real-time Saudi ECRA energy spot prices and flue gas CO2 concentration.
+                            By scheduling capture during low-cost overnight windows and deferring regeneration during peak afternoon demand,
+                            the Flexible CCS logic reduces annual OpEx by ~30% while maintaining &gt;85% capture rate.
+                        </p>
+                        <div class="flex items-center gap-6 mt-4">
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs text-gray-500 uppercase tracking-wider">Captured YTD</span>
+                                <span class="text-sm font-bold text-green-400">{{ yearly_summary.total_captured_tonnes|intcomma }} t</span>
+                            </div>
+                            <div class="w-px h-4 bg-gray-700"></div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs text-gray-500 uppercase tracking-wider">Savings YTD</span>
+                                <span class="text-sm font-bold text-green-400">{{ yearly_summary.total_savings_sar|intcomma }} SAR</span>
+                            </div>
+                            <div class="w-px h-4 bg-gray-700"></div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs text-gray-500 uppercase tracking-wider">Active Days</span>
+                                <span class="text-sm font-bold text-green-400">{{ yearly_summary.days_active }} / 365</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ===== METRIC CARDS ===== -->
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+
+                <!-- CO2 Level -->
+                <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-xs text-gray-400 uppercase tracking-wider font-semibold">Current CO2</span>
+                        <div class="w-8 h-8 rounded-lg bg-green-500/10 flex items-center justify-center">
+                            <svg class="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                      d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <p class="text-3xl font-bold text-white">{{ status.co2 }}%</p>
+                    <p class="text-sm mt-1 {% if status.co2_delta >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
+                        {% if status.co2_delta >= 0 %}+{% endif %}{{ status.co2_delta }}%
+                        <span class="text-gray-500 ml-1">vs prev</span>
+                    </p>
+                </div>
+
+                <!-- Energy Price -->
+                <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-xs text-gray-400 uppercase tracking-wider font-semibold">Energy Price</span>
+                        <div class="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center">
+                            <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                      d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <p class="text-3xl font-bold text-white">{{ status.price }} <span class="text-lg text-gray-400">SAR</span></p>
+                    <p class="text-sm mt-1 {% if status.price_delta <= 0 %}text-green-400{% else %}text-red-400{% endif %}">
+                        {% if status.price_delta >= 0 %}+{% endif %}{{ status.price_delta }}
+                        <span class="text-gray-500 ml-1">vs prev</span>
+                    </p>
+                </div>
+
+                <!-- Capture Status -->
+                <div class="bg-gray-800/60 border {% if status.is_good_time %}border-green-500/50{% else %}border-gray-700/50{% endif %} rounded-xl p-5 {% if status.is_good_time %}pulse-green{% endif %}">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-xs text-gray-400 uppercase tracking-wider font-semibold">Capture Status</span>
+                        <div class="w-3 h-3 rounded-full {% if status.is_good_time %}bg-green-400{% else %}bg-red-400{% endif %}"></div>
+                    </div>
+                    <p class="text-3xl font-bold {% if status.is_good_time %}text-green-400{% else %}text-red-400{% endif %}">
+                        {% if status.is_good_time %}ACTIVATE{% else %}STANDBY{% endif %}
+                    </p>
+                    <p class="text-sm mt-1 text-gray-500">
+                        {% if status.is_good_time %}Optimal conditions detected{% else %}Waiting for better window{% endif %}
+                    </p>
+                </div>
+
+                <!-- Peak Efficiency -->
+                <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-xs text-gray-400 uppercase tracking-wider font-semibold">Peak Efficiency</span>
+                        <div class="w-8 h-8 rounded-lg bg-yellow-500/10 flex items-center justify-center">
+                            <svg class="w-4 h-4 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                      d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <p class="text-3xl font-bold text-white">{{ peak_score }}</p>
+                    <p class="text-sm mt-1 text-gray-500">Score = CO2 / Price</p>
+                </div>
+            </div>
+
+            <!-- ===== DUAL-AXIS LINE CHART (24h) ===== -->
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-lg font-semibold text-white">CO2 Concentration & Energy Price (24h)</h3>
+                    <div class="flex items-center gap-4 text-xs">
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-3 h-0.5 bg-green-400 inline-block rounded"></span>
+                            <span class="text-gray-400">CO2 (%)</span>
+                        </span>
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-3 h-0.5 bg-cyan-400 inline-block rounded"></span>
+                            <span class="text-gray-400">Price (SAR/kWh)</span>
+                        </span>
+                    </div>
+                </div>
+                <div class="relative" style="height: 320px;">
+                    <canvas id="lineChart"></canvas>
+                </div>
+            </div>
+
+            <!-- ===== MULTI-TIMEFRAME CHART ===== -->
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-6">
+                <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+                    <div class="flex items-center gap-3">
+                        <h3 class="text-lg font-semibold text-white">CO2 & Energy Price</h3>
+                        <span class="glow-ai inline-flex items-center gap-1 bg-violet-500/15 border border-violet-500/30 text-violet-300 text-xs font-semibold px-2 py-0.5 rounded-full">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/>
+                            </svg>
+                            AI Analytics
+                        </span>
+                    </div>
+                    <!-- Timeframe toggle buttons -->
+                    <div class="flex items-center bg-gray-900 rounded-lg border border-gray-700 p-0.5" id="tfBtnGroup">
+                        <button type="button" onclick="setTimeframe('1d')" id="btn-1d"
+                                class="px-4 py-1.5 text-xs font-semibold rounded-md transition-colors bg-green-600 text-white">
+                            1 Day
+                        </button>
+                        <button type="button" onclick="setTimeframe('1w')" id="btn-1w"
+                                class="px-4 py-1.5 text-xs font-semibold rounded-md transition-colors text-gray-400 hover:text-white">
+                            1 Week
+                        </button>
+                        <button type="button" onclick="setTimeframe('1m')" id="btn-1m"
+                                class="px-4 py-1.5 text-xs font-semibold rounded-md transition-colors text-gray-400 hover:text-white">
+                            1 Month
+                        </button>
+                        <button type="button" onclick="setTimeframe('1y')" id="btn-1y"
+                                class="px-4 py-1.5 text-xs font-semibold rounded-md transition-colors text-gray-400 hover:text-white">
+                            1 Year
+                        </button>
+                    </div>
+                </div>
+                <div class="relative" style="height: 340px;">
+                    <canvas id="tfChart"></canvas>
+                </div>
+            </div>
+
+            <!-- ===== EFFICIENCY BAR CHART ===== -->
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-lg font-semibold text-white">Efficiency Score Distribution</h3>
+                    <div class="flex items-center gap-4 text-xs">
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-3 h-3 bg-green-500 inline-block rounded-sm"></span>
+                            <span class="text-gray-400">Recommended</span>
+                        </span>
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-3 h-3 bg-slate-600 inline-block rounded-sm"></span>
+                            <span class="text-gray-400">Standard</span>
+                        </span>
+                    </div>
+                </div>
+                <div class="relative" style="height: 220px;">
+                    <canvas id="barChart"></canvas>
+                </div>
+            </div>
+
+            <!-- ===== BEFORE & AFTER SIL ===== -->
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl p-6">
+                <div class="flex items-center justify-between mb-6 flex-wrap gap-3">
+                    <div class="flex items-center gap-3">
+                        <h3 class="text-lg font-semibold text-white">Before & After SIL Optimization</h3>
+                        <span class="inline-flex items-center gap-1 bg-green-500/15 border border-green-500/40 text-green-400 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                            {{ ba.pct_reduction }}% Cost Reduction
+                        </span>
+                    </div>
+                    <div class="flex items-center gap-4 text-xs">
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-3 h-3 bg-red-400/70 inline-block rounded-sm"></span>
+                            <span class="text-gray-400">Before SIL</span>
+                        </span>
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-3 h-3 bg-green-500 inline-block rounded-sm"></span>
+                            <span class="text-gray-400">After SIL</span>
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Summary Cards -->
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                    <!-- Total Before -->
+                    <div class="bg-gray-900/80 border border-gray-700/50 rounded-xl p-4 text-center">
+                        <p class="text-xs text-gray-500 uppercase tracking-wider mb-1">Annual Cost (Before)</p>
+                        <p class="text-2xl font-bold text-red-400">{{ ba.total_before|intcomma }}</p>
+                        <p class="text-xs text-gray-500 mt-0.5">SAR / year</p>
+                    </div>
+                    <!-- Total After -->
+                    <div class="bg-gray-900/80 border border-green-500/30 rounded-xl p-4 text-center">
+                        <p class="text-xs text-gray-500 uppercase tracking-wider mb-1">Annual Cost (After)</p>
+                        <p class="text-2xl font-bold text-green-400">{{ ba.total_after|intcomma }}</p>
+                        <p class="text-xs text-gray-500 mt-0.5">SAR / year</p>
+                    </div>
+                    <!-- Total Saved -->
+                    <div class="bg-gray-900/80 border border-green-500/30 rounded-xl p-4 text-center">
+                        <p class="text-xs text-gray-500 uppercase tracking-wider mb-1">Total Saved</p>
+                        <p class="text-2xl font-bold text-green-400">{{ ba.total_saved|intcomma }}</p>
+                        <p class="text-xs text-gray-500 mt-0.5">SAR / year</p>
+                    </div>
+                    <!-- Reduction % -->
+                    <div class="bg-gradient-to-br from-green-900/30 to-green-800/10 border border-green-500/30 rounded-xl p-4 text-center">
+                        <p class="text-xs text-gray-500 uppercase tracking-wider mb-1">Cost Reduction</p>
+                        <p class="text-3xl font-bold text-green-400">{{ ba.pct_reduction }}%</p>
+                        <p class="text-xs text-green-500 mt-0.5">Year-over-Year</p>
+                    </div>
+                </div>
+
+                <!-- Monthly Comparison Bar Chart -->
+                <div class="relative" style="height: 280px;">
+                    <canvas id="baChart"></canvas>
+                </div>
+            </div>
+
+            <!-- ===== COST BREAKDOWN: BEFORE vs AFTER ===== -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <!-- Before Card -->
+                <div class="bg-gray-800/60 border border-red-500/20 rounded-xl p-6">
+                    <div class="flex items-center gap-3 mb-5">
+                        <div class="w-10 h-10 rounded-xl bg-red-500/15 flex items-center justify-center">
+                            <svg class="w-5 h-5 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <h4 class="text-base font-bold text-white">Before SIL</h4>
+                            <p class="text-xs text-gray-500">No optimization &middot; Fixed schedule capture</p>
+                        </div>
+                    </div>
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm text-gray-400">Energy (Parasitic Load)</span>
+                            <span class="text-sm font-bold text-red-400">{{ ba.energy_before|intcomma }} SAR</span>
+                        </div>
+                        <div class="w-full bg-gray-700 rounded-full h-2">
+                            <div class="bg-red-400/70 h-2 rounded-full" style="width: 100%"></div>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm text-gray-400">Maintenance &amp; Labour</span>
+                            <span class="text-sm font-bold text-red-400">{{ ba.maintenance_before|intcomma }} SAR</span>
+                        </div>
+                        <div class="w-full bg-gray-700 rounded-full h-2">
+                            <div class="bg-red-400/70 h-2 rounded-full" style="width: 100%"></div>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm text-gray-400">Amine Solvent / Chemicals</span>
+                            <span class="text-sm font-bold text-red-400">{{ ba.solvent_before|intcomma }} SAR</span>
+                        </div>
+                        <div class="w-full bg-gray-700 rounded-full h-2">
+                            <div class="bg-red-400/70 h-2 rounded-full" style="width: 100%"></div>
+                        </div>
+                        <div class="pt-3 mt-3 border-t border-gray-700 flex items-center justify-between">
+                            <span class="text-sm font-semibold text-gray-300">Total Annual OPEX</span>
+                            <span class="text-lg font-bold text-red-400">{{ ba.total_before|intcomma }} SAR</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- After Card -->
+                <div class="bg-gray-800/60 border border-green-500/30 rounded-xl p-6">
+                    <div class="flex items-center gap-3 mb-5">
+                        <div class="w-10 h-10 rounded-xl bg-green-500/15 flex items-center justify-center">
+                            <svg class="w-5 h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <h4 class="text-base font-bold text-white">After SIL</h4>
+                            <p class="text-xs text-gray-500">AI-optimized &middot; Flexible CCS scheduling &middot; Jubail NGCC</p>
+                        </div>
+                    </div>
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm text-gray-400">Energy (Parasitic Load)</span>
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm font-bold text-green-400">{{ ba.energy_after|intcomma }} SAR</span>
+                                <span class="text-xs text-green-500 bg-green-500/10 px-1.5 py-0.5 rounded">-{{ ba.pct_reduction }}%</span>
+                            </div>
+                        </div>
+                        <div class="w-full bg-gray-700 rounded-full h-2">
+                            <div class="bg-green-500 h-2 rounded-full" style="width: 70%"></div>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm text-gray-400">Maintenance &amp; Labour</span>
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm font-bold text-green-400">{{ ba.maintenance_after|intcomma }} SAR</span>
+                                <span class="text-xs text-green-500 bg-green-500/10 px-1.5 py-0.5 rounded">-{{ ba.pct_reduction }}%</span>
+                            </div>
+                        </div>
+                        <div class="w-full bg-gray-700 rounded-full h-2">
+                            <div class="bg-green-500 h-2 rounded-full" style="width: 70%"></div>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm text-gray-400">Amine Solvent / Chemicals</span>
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm font-bold text-green-400">{{ ba.solvent_after|intcomma }} SAR</span>
+                                <span class="text-xs text-green-500 bg-green-500/10 px-1.5 py-0.5 rounded">-{{ ba.pct_reduction }}%</span>
+                            </div>
+                        </div>
+                        <div class="w-full bg-gray-700 rounded-full h-2">
+                            <div class="bg-green-500 h-2 rounded-full" style="width: 70%"></div>
+                        </div>
+                        <div class="pt-3 mt-3 border-t border-gray-700 flex items-center justify-between">
+                            <span class="text-sm font-semibold text-gray-300">Total Annual OPEX</span>
+                            <div class="flex items-center gap-2">
+                                <span class="text-lg font-bold text-green-400">{{ ba.total_after|intcomma }} SAR</span>
+                                <span class="text-xs text-green-400 bg-green-500/10 px-1.5 py-0.5 rounded font-bold">Saved {{ ba.total_saved|intcomma }} SAR</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ===== OPTIMAL WINDOWS TABLE with AI branding ===== -->
+            <div class="bg-gray-800/60 border border-gray-700/50 rounded-xl overflow-hidden">
+                <div class="px-6 py-4 border-b border-gray-700/50 flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h3 class="text-lg font-semibold text-white">Recommended Capture Windows</h3>
+                            <span class="inline-flex items-center gap-1 bg-violet-500/15 border border-violet-500/30 text-violet-300 text-xs font-semibold px-2 py-0.5 rounded-full">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/>
+                                </svg>
+                                AI Recommended
+                            </span>
+                        </div>
+                        <p class="text-sm text-gray-500 mt-0.5">Top {{ top_n }} intervals ranked by predictive efficiency analysis</p>
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead>
+                            <tr class="border-b border-gray-700/50">
+                                <th class="px-6 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Rank</th>
+                                <th class="px-6 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Time Window</th>
+                                <th class="px-6 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">CO2 (%)</th>
+                                <th class="px-6 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Price (SAR)</th>
+                                <th class="px-6 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Efficiency Score</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-700/30">
+                            {% for window in optimal_windows %}
+                            <tr class="hover:bg-gray-700/30 transition-colors">
+                                <td class="px-6 py-4">
+                                    <span class="inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold
+                                        {% if window.rank == 1 %}bg-green-500/20 text-green-400
+                                        {% elif window.rank == 2 %}bg-green-500/10 text-green-500
+                                        {% else %}bg-gray-700 text-gray-300{% endif %}">
+                                        #{{ window.rank }}
+                                    </span>
+                                </td>
+                                <td class="px-6 py-4 text-white font-mono text-sm">{{ window.timestamp_short }}</td>
+                                <td class="px-6 py-4">
+                                    <span class="text-green-400 font-semibold">{{ window.co2 }}%</span>
+                                </td>
+                                <td class="px-6 py-4">
+                                    <span class="text-cyan-400 font-semibold">{{ window.price }} SAR</span>
+                                </td>
+                                <td class="px-6 py-4">
+                                    <div class="flex items-center gap-2">
+                                        <div class="flex-1 max-w-24 bg-gray-700 rounded-full h-2">
+                                            <div class="bg-green-500 h-2 rounded-full" style="width: {% widthratio window.score peak_score 100 %}%"></div>
+                                        </div>
+                                        <span class="text-white font-bold text-sm">{{ window.score }}</span>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </main>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+
+    // =====================================================================
+    //  DATA
+    // =====================================================================
+    const labels = {{ chart_labels|safe }};
+    const co2Data = {{ chart_co2|safe }};
+    const priceData = {{ chart_prices|safe }};
+    const scoreData = {{ chart_scores|safe }};
+    const optimalIndices = {{ chart_optimal_indices|safe }};
+    const barColors = {{ chart_bar_colors|safe }};
+
+    // Before & After data
+    const baMonthLabels  = {{ ba_month_labels|safe }};
+    const baMonthlyBefore = {{ ba_monthly_before|safe }};
+    const baMonthlyAfter  = {{ ba_monthly_after|safe }};
+
+    // Multi-timeframe data
+    const mtDayLabels  = {{ mt_day_labels|safe }};
+    const mtDayCO2     = {{ mt_day_co2|safe }};
+    const mtDayPrices  = {{ mt_day_prices|safe }};
+    const mtYearLabels = {{ mt_year_labels|safe }};
+    const mtYearCO2    = {{ mt_year_co2|safe }};
+    const mtYearPrices = {{ mt_year_prices|safe }};
+
+    // =====================================================================
+    //  CHART.JS DEFAULTS
+    // =====================================================================
+    Chart.defaults.color = '#94a3b8';
+    Chart.defaults.borderColor = 'rgba(51, 65, 85, 0.5)';
+
+    // =====================================================================
+    //  24-HOUR DUAL-AXIS LINE CHART (Chart.js)
+    // =====================================================================
+    const lineCtx = document.getElementById('lineChart').getContext('2d');
+
+    new Chart(lineCtx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: 'CO2 Concentration (%)',
+                    data: co2Data,
+                    borderColor: '#00C853',
+                    backgroundColor: 'rgba(0, 200, 83, 0.1)',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    pointHoverRadius: 5,
+                    pointHoverBackgroundColor: '#00C853',
+                    yAxisID: 'y',
+                },
+                {
+                    label: 'Energy Price (SAR/kWh)',
+                    data: priceData,
+                    borderColor: '#00BCD4',
+                    backgroundColor: 'rgba(0, 188, 212, 0.05)',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    pointHoverRadius: 5,
+                    pointHoverBackgroundColor: '#00BCD4',
+                    yAxisID: 'y1',
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: '#1e293b',
+                    titleColor: '#f1f5f9',
+                    bodyColor: '#cbd5e1',
+                    borderColor: '#334155',
+                    borderWidth: 1,
+                    padding: 12,
+                    cornerRadius: 8,
+                    callbacks: {
+                        label: function(ctx) {
+                            if (ctx.datasetIndex === 0) return ' CO2: ' + ctx.parsed.y + '%';
+                            return ' Price: ' + ctx.parsed.y.toFixed(4) + ' SAR';
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: { display: false },
+                    ticks: { maxTicksLimit: 24, font: { size: 11 } }
+                },
+                y: {
+                    type: 'linear', position: 'left',
+                    title: { display: true, text: 'CO2 (%)', color: '#00C853', font: { size: 12, weight: 'bold' } },
+                    min: 6, max: 16,
+                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                    ticks: { font: { size: 11 } }
+                },
+                y1: {
+                    type: 'linear', position: 'right',
+                    title: { display: true, text: 'Price (SAR/kWh)', color: '#00BCD4', font: { size: 12, weight: 'bold' } },
+                    min: 0, max: 0.35,
+                    grid: { drawOnChartArea: false },
+                    ticks: { font: { size: 11 }, callback: function(val) { return val.toFixed(2); } }
+                }
+            }
+        }
+    });
+
+    // =====================================================================
+    //  EFFICIENCY BAR CHART (Chart.js)
+    // =====================================================================
+    const barCtx = document.getElementById('barChart').getContext('2d');
+
+    new Chart(barCtx, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Efficiency Score',
+                data: scoreData,
+                backgroundColor: barColors,
+                borderRadius: 2,
+                borderSkipped: false,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: '#1e293b',
+                    titleColor: '#f1f5f9',
+                    bodyColor: '#cbd5e1',
+                    borderColor: '#334155',
+                    borderWidth: 1,
+                    padding: 12,
+                    cornerRadius: 8,
+                    callbacks: {
+                        label: function(ctx) { return ' Score: ' + ctx.parsed.y; }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: { display: false },
+                    ticks: { maxTicksLimit: 24, font: { size: 11 } }
+                },
+                y: {
+                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                    title: { display: true, text: 'Efficiency Score', font: { size: 12, weight: 'bold' } },
+                    ticks: { font: { size: 11 } }
+                }
+            }
+        }
+    });
+
+    // =====================================================================
+    //  BEFORE & AFTER MONTHLY COMPARISON CHART
+    // =====================================================================
+    const baCtx = document.getElementById('baChart').getContext('2d');
+
+    new Chart(baCtx, {
+        type: 'bar',
+        data: {
+            labels: baMonthLabels,
+            datasets: [
+                {
+                    label: 'Before SIL (SAR)',
+                    data: baMonthlyBefore,
+                    backgroundColor: 'rgba(248, 113, 113, 0.6)',
+                    borderColor: 'rgba(248, 113, 113, 0.8)',
+                    borderWidth: 1,
+                    borderRadius: 4,
+                    borderSkipped: false,
+                },
+                {
+                    label: 'After SIL (SAR)',
+                    data: baMonthlyAfter,
+                    backgroundColor: 'rgba(0, 200, 83, 0.7)',
+                    borderColor: 'rgba(0, 200, 83, 0.9)',
+                    borderWidth: 1,
+                    borderRadius: 4,
+                    borderSkipped: false,
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: {
+                    display: true,
+                    labels: { boxWidth: 12, padding: 16, font: { size: 11 } }
+                },
+                tooltip: {
+                    backgroundColor: '#1e293b',
+                    titleColor: '#f1f5f9',
+                    bodyColor: '#cbd5e1',
+                    borderColor: '#334155',
+                    borderWidth: 1,
+                    padding: 12,
+                    cornerRadius: 8,
+                    callbacks: {
+                        label: function(ctx) {
+                            return ' ' + ctx.dataset.label + ': ' + ctx.parsed.y.toLocaleString() + ' SAR';
+                        },
+                        afterBody: function(items) {
+                            if (items.length >= 2) {
+                                const before = items[0].parsed.y;
+                                const after = items[1].parsed.y;
+                                const saved = before - after;
+                                const pct = ((saved / before) * 100).toFixed(1);
+                                return ['\n Saved: ' + saved.toLocaleString() + ' SAR (' + pct + '%)'];
+                            }
+                            return [];
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: { display: false },
+                    ticks: { font: { size: 11 } }
+                },
+                y: {
+                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                    title: { display: true, text: 'Monthly OpEx (SAR)', font: { size: 12, weight: 'bold' } },
+                    ticks: {
+                        font: { size: 11 },
+                        callback: function(val) { return val.toLocaleString(); }
+                    }
+                }
+            }
+        }
+    });
+
+    // =====================================================================
+    //  MULTI-TIMEFRAME CHART (1 Day / 1 Week / 1 Month / 1 Year)
+    // =====================================================================
+    function getTimeframeData(key) {
+        // 1d = 24h 15-min data; 1w/1m/1y = slices of yearly daily data
+        if (key === '1d') return { labels: mtDayLabels, co2: mtDayCO2, prices: mtDayPrices, ticks: 24 };
+        const days = key === '1w' ? 7 : key === '1m' ? 30 : 365;
+        return {
+            labels: mtYearLabels.slice(-days),
+            co2:    mtYearCO2.slice(-days),
+            prices: mtYearPrices.slice(-days),
+            ticks:  key === '1w' ? 7 : key === '1m' ? 15 : 12,
+        };
+    }
+
+    const tfCtx = document.getElementById('tfChart').getContext('2d');
+    const initTF = getTimeframeData('1d');
+
+    const tfChart = new Chart(tfCtx, {
+        type: 'line',
+        data: {
+            labels: initTF.labels,
+            datasets: [
+                {
+                    label: 'CO2 Concentration (%)',
+                    data: initTF.co2,
+                    borderColor: '#00C853',
+                    backgroundColor: 'rgba(0, 200, 83, 0.1)',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    pointHoverRadius: 4,
+                    pointHoverBackgroundColor: '#00C853',
+                    yAxisID: 'y',
+                },
+                {
+                    label: 'Energy Price (SAR/kWh)',
+                    data: initTF.prices,
+                    borderColor: '#00BCD4',
+                    backgroundColor: 'rgba(0, 188, 212, 0.05)',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    pointHoverRadius: 4,
+                    pointHoverBackgroundColor: '#00BCD4',
+                    yAxisID: 'y1',
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { display: true, labels: { boxWidth: 12, padding: 16, font: { size: 11 } } },
+                tooltip: {
+                    backgroundColor: '#1e293b',
+                    titleColor: '#f1f5f9',
+                    bodyColor: '#cbd5e1',
+                    borderColor: '#334155',
+                    borderWidth: 1,
+                    padding: 12,
+                    cornerRadius: 8,
+                    callbacks: {
+                        label: function(ctx) {
+                            if (ctx.datasetIndex === 0) return ' CO2: ' + ctx.parsed.y + '%';
+                            return ' Price: ' + ctx.parsed.y.toFixed(4) + ' SAR';
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: { display: false },
+                    ticks: { maxTicksLimit: initTF.ticks, font: { size: 11 } }
+                },
+                y: {
+                    type: 'linear', position: 'left',
+                    title: { display: true, text: 'CO2 (%)', color: '#00C853', font: { size: 12, weight: 'bold' } },
+                    min: 6, max: 16,
+                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                    ticks: { font: { size: 11 } }
+                },
+                y1: {
+                    type: 'linear', position: 'right',
+                    title: { display: true, text: 'Price (SAR/kWh)', color: '#00BCD4', font: { size: 12, weight: 'bold' } },
+                    min: 0, max: 0.35,
+                    grid: { drawOnChartArea: false },
+                    ticks: { font: { size: 11 }, callback: function(val) { return val.toFixed(2); } }
+                }
+            }
+        }
+    });
+
+    window.setTimeframe = function(key) {
+        const d = getTimeframeData(key);
+        tfChart.data.labels = d.labels;
+        tfChart.data.datasets[0].data = d.co2;
+        tfChart.data.datasets[1].data = d.prices;
+        tfChart.options.scales.x.ticks.maxTicksLimit = d.ticks;
+        tfChart.update();
+
+        // Update button styles
+        document.querySelectorAll('#tfBtnGroup button').forEach(btn => {
+            btn.className = 'px-4 py-1.5 text-xs font-semibold rounded-md transition-colors text-gray-400 hover:text-white';
+        });
+        document.getElementById('btn-' + key).className =
+            'px-4 py-1.5 text-xs font-semibold rounded-md transition-colors bg-green-600 text-white';
+    };
+
+});
+</script>
+{% endblock %}
